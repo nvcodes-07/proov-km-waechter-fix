@@ -1,24 +1,34 @@
 # analyze.py
-# Make KM-Waechter smarter. The 80% rule only warns you once a car is nearly worn. Here you find
-# which cars are most likely to break down SOON, from their history, and rank them by risk, so the
-# fleet team fixes the risky ones first.
+# Summary: km since last service, daily driving distance and load factor predict breakdowns;
+# total mileage and car age do NOT (broken-down and fine cars average the same on both).
+# The risk score (0-100) blends the three real predictors and ranks the fleet, highest first.
 #
-# fleet_history.csv has one row per car (120 of them) and a "broke_down" column (1 = it later
-# broke down).
-#
-# TODO(you), with IBM Bob and pandas:
-#   1. Load fleet_history.csv.
-#   2. Find which columns actually separate the cars that broke down from those that did not.
-#      Do not assume. Compare the two groups column by column and let the numbers answer.
-#      (Total mileage and age look like the obvious answers. Check whether they really are.)
-#   3. Build a simple risk score from 0 to 100 for each car, from the columns that DO separate.
-#      No heavy machine learning needed.
-#   4. Print the cars ranked by risk, highest first.
-#   5. Write a two-line summary at the top of this file: which factors matter most, and why.
+# Run it:  python3 analyze.py
+# The scoring logic lives in radar.py so the web page (server.py) uses the very same code.
 
-import pandas as pd
+import radar
 
-df = pd.read_csv("fleet_history.csv")
-print(df.head())
 
-# your analysis here
+def main() -> None:
+    """Print which columns separate the groups, then the fleet ranked by risk."""
+    rows = radar.load_history()
+    print("Separation between broken-down and fine cars (in standard deviations):")
+    for column in radar.FEATURES:
+        print(f"  {column:17s} {radar.separation(rows, column):+.2f}")
+
+    weights, scored = radar.run()
+    used = ", ".join(f"{c} {w:.0%}" for c, w in weights.items() if w)
+    print(f"\nRisk score built from: {used}\n")
+
+    print("Cars ranked by breakdown risk (top 15):")
+    for c in scored[:15]:
+        rule = "FLAGGED" if c["flagged_by_80_rule"] else "not flagged"
+        print(f"  {c['id']}  risk {c['risk']:5.1f}  wear {c['wear']:6.1f}%  80% rule: {rule}")
+
+    print("\nBacktest on this history (in-sample, 120 cars):")
+    for name, value in radar.backtest(scored).items():
+        print(f"  {name}: {value}")
+
+
+if __name__ == "__main__":
+    main()
