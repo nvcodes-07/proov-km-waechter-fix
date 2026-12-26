@@ -14,6 +14,13 @@
   .card { background: #171e27; border: 1px solid #232b35; border-radius: 10px; padding: 14px 16px; }
   .card b { display: block; font-size: 26px; margin-top: 4px; }
   .card small { color: #8b95a3; }
+  .panel { background: #171e27; border: 1px solid #232b35; border-radius: 10px; padding: 14px 16px; margin-bottom: 20px; }
+  .panel h2 { margin: 0 0 8px; font-size: 15px; }
+  .w { display: flex; align-items: center; gap: 10px; margin: 4px 0; font-size: 13px; }
+  .w span:first-child { width: 150px; color: #8b95a3; }
+  .tabs { margin-bottom: 12px; }
+  button { background: #171e27; color: #e6e9ee; border: 1px solid #232b35; border-radius: 8px; padding: 7px 14px; margin-right: 8px; cursor: pointer; font-size: 14px; }
+  button.on { background: #2f6feb; border-color: #2f6feb; }
   table { width: 100%; border-collapse: collapse; }
   th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #232b35; font-size: 14px; }
   th { color: #8b95a3; font-weight: 500; }
@@ -22,6 +29,8 @@
   .badge { padding: 2px 8px; border-radius: 10px; font-size: 12px; }
   .flag { background: #5c2b2b; color: #ffb3b3; }
   .quiet { background: #232b35; color: #8b95a3; }
+  .hidden { background: #5c4a1a; color: #ffd98a; }
+  .note { color: #8b95a3; font-size: 12px; margin-top: 16px; }
 </style>
 </head>
 <body>
@@ -31,32 +40,61 @@
 </header>
 <main>
   <div class="cards" id="cards"></div>
+  <div class="panel" id="drivers"></div>
+  <div class="tabs">
+    <button id="tab-all" class="on">All cars by risk</button>
+    <button id="tab-hidden">Hidden risk (80% rule is quiet)</button>
+  </div>
   <table>
-    <thead><tr><th>Car</th><th>Risk</th><th>Wear</th><th>80% rule</th><th>km since service</th><th>km/day</th><th>Load</th></tr></thead>
+    <thead><tr><th>Car</th><th>Risk</th><th>Wear</th><th>80% rule</th><th>km since service</th><th>km/day</th><th>Load</th><th>History</th></tr></thead>
     <tbody id="rows"></tbody>
   </table>
+  <p class="note" id="note"></p>
 </main>
 <script>
 function color(risk) { return risk >= 60 ? "#e5534b" : risk >= 40 ? "#e0a030" : "#3fb950"; }
+const LABELS = { km_since_service: "km since service", avg_daily_km: "km per day", load_factor: "load factor" };
 
 fetch("/api/radar").then(r => r.json()).then(data => {
   const b = data.backtest;
-  const flagged = data.cars.filter(c => c.flagged_by_80_rule).length;
+  const flaggedCount = data.cars.filter(c => c.flagged_by_80_rule).length;
+  // Hidden risk = in the radar's top list (same length as the 80% rule's list) but not flagged.
+  data.cars.forEach((c, i) => { c.hidden = i < flaggedCount && !c.flagged_by_80_rule; });
+
   document.getElementById("cards").innerHTML = `
     <div class="card"><small>Cars</small><b>${data.cars.length}</b></div>
-    <div class="card"><small>Flagged by the ${data.rule.warn_at_percent}% rule</small><b>${flagged}</b></div>
+    <div class="card"><small>Flagged by the ${data.rule.warn_at_percent}% rule</small><b>${flaggedCount}</b></div>
     <div class="card"><small>Breakdowns the rule never flagged</small><b>${b.missed_by_rule}</b></div>
+    <div class="card"><small>...of which the radar lists</small><b>${b.missed_but_in_radar_list}</b></div>
     <div class="card"><small>Top-10 hits: radar vs wear only</small><b>${b.top10_hits_radar} vs ${b.top10_hits_wear}</b></div>`;
-  document.getElementById("rows").innerHTML = data.cars.map(c => `
-    <tr>
-      <td>${c.id}</td>
-      <td><span class="bar"><i style="width:${c.risk}%;background:${color(c.risk)}"></i></span> ${c.risk}</td>
-      <td>${c.wear}%</td>
-      <td><span class="badge ${c.flagged_by_80_rule ? "flag" : "quiet"}">${c.flagged_by_80_rule ? "FLAGGED" : "not flagged"}</span></td>
-      <td>${c.km_since_service.toLocaleString()}</td>
-      <td>${c.avg_daily_km}</td>
-      <td>${c.load_factor}</td>
-    </tr>`).join("");
+
+  document.getElementById("drivers").innerHTML = "<h2>What drives the risk score</h2>" +
+    Object.entries(data.weights).map(([k, w]) =>
+      `<div class="w"><span>${LABELS[k]}</span><span class="bar"><i style="width:${w * 100}%;background:#2f6feb"></i></span><span>${Math.round(w * 100)}%</span></div>`).join("") +
+    `<div class="w"><span>total mileage, car age</span><span>0% - they do not separate broken-down cars from fine ones</span></div>`;
+
+  function draw(onlyHidden) {
+    const cars = onlyHidden ? data.cars.filter(c => c.hidden) : data.cars;
+    document.getElementById("rows").innerHTML = cars.map(c => `
+      <tr>
+        <td>${c.id}</td>
+        <td><span class="bar"><i style="width:${c.risk}%;background:${color(c.risk)}"></i></span> ${c.risk}</td>
+        <td>${c.wear}%</td>
+        <td><span class="badge ${c.flagged_by_80_rule ? "flag" : c.hidden ? "hidden" : "quiet"}">${c.flagged_by_80_rule ? "FLAGGED" : c.hidden ? "HIDDEN RISK" : "not flagged"}</span></td>
+        <td>${c.km_since_service.toLocaleString()}</td>
+        <td>${c.avg_daily_km}</td>
+        <td>${c.load_factor}</td>
+        <td>${c.broke_down ? "broke down" : "ok"}</td>
+      </tr>`).join("");
+    document.getElementById("tab-all").className = onlyHidden ? "" : "on";
+    document.getElementById("tab-hidden").className = onlyHidden ? "on" : "";
+  }
+  document.getElementById("tab-all").onclick = () => draw(false);
+  document.getElementById("tab-hidden").onclick = () => draw(true);
+  document.getElementById("note").textContent =
+    `Honest caveat: weights are learned from these same 120 cars (in-sample). Ranking quality (AUC) is ${b.auc_radar} for the radar vs ${b.auc_wear} for wear alone. ` +
+    `At equal list length (${b.cars_listed} cars) both catch ${b.caught_by_radar} of ${b.breakdowns_total} breakdowns; the radar's gain is ranking and surfacing cars the rule misses. Needs validation on new data.`;
+  draw(false);
 });
 </script>
 </body>
